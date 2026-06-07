@@ -1,0 +1,83 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey',
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 200,
+      headers: corsHeaders,
+    });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabase = createClient(supabaseUrl, supabaseKey);
+
+    const { pin, branch, semester } = await req.json();
+
+    const pinRegex = /^\d{5}-[a-zA-Z]{3}-\d{3}$/;
+    if (!pinRegex.test(pin)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid PIN format. Expected format: xxxxx-abc-xxx' }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
+    const { data: existingStudent } = await supabase
+      .from('students')
+      .select('*')
+      .eq('pin', pin)
+      .maybeSingle();
+
+    if (existingStudent && existingStudent.submitted) {
+      return new Response(
+        JSON.stringify({ error: 'Feedback already submitted for this PIN' }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
+    if (!existingStudent) {
+      const { error: insertError } = await supabase
+        .from('students')
+        .insert({ pin, branch, semester, submitted: false });
+
+      if (insertError) {
+        return new Response(
+          JSON.stringify({ error: 'Failed to register student' }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+    }
+
+    return new Response(
+      JSON.stringify({ success: true, message: 'PIN validated successfully' }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      }
+    );
+  } catch (error) {
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      }
+    );
+  }
+});
